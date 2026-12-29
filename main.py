@@ -1,6 +1,8 @@
+import io #this is for uploading and getting a file response
 import pandas as pd
 import joblib
-from fastapi import FastAPI,HTTPException
+from fastapi import FastAPI,HTTPException,UploadFile,File  #this is for uploading and getting a file response
+from fastapi.responses import StreamingResponse #this is for uploading and getting a file response
 from pydantic import BaseModel ,Field
 
 #now i will load model and features in this fast api script or server 
@@ -63,4 +65,64 @@ def predictions(house:house_features):
         raise HTTPException(
             status_code=500,
             detail=f"predction failed:{str(e)}"
+        )
+    
+#now we are going to create the route for file uploading and getting the prediction as a file of multiple inputs 
+@app.post("/predict-file")
+async def predictfile(file:UploadFile=File(...)):
+    if not file.filename.endswith(".csv"):
+        raise HTTPException(
+            status_code=402,
+            detail="Please submit the file in csv format"
+        )
+    
+    contents=await file.read()
+    df=pd.read_csv(io.BytesIO(contents))#this is creating a data frame in memory converting byte file to actual model readable dataframe format 
+
+    required_coloumns=[
+        'MedInc', 'HouseAge', 'AveRooms', 'AveBedrms', 'Population', 'AveOccup',
+       'Latitude', 'Longitude'
+    ]
+
+    missing_columns=[
+        col for col in required_coloumns
+        if col not in df.columns
+    ]
+
+    if missing_columns:
+        raise HTTPException(
+            status_code=400,
+            detail="upload a valid csv file some coloum is missng i a row "
+        )
+    
+    # exception for emptt file 
+    if len(df)==0:
+        raise HTTPException(
+            status_code=400,
+            detail="file is empty"
+        )
+    
+    # now start the prediction 
+    try:
+        df["predicted_columns_usd"]=model.predict(df[required_coloumns])
+        #formating sahi ki hai bas niche wale code me taking bas output accha aye 
+        df["predicted_columns_usd"]=df["predicted_columns_usd"].apply(lambda x: f"${x:,.0f}")
+        #now the data frame is having one extra columns of ouput now we will return back the user the answered csv file 
+        output=df.to_csv(index=False)
+
+
+        ##now we are going to understand to use of stramresposes it is used for 
+        #giving the user the download file option 
+        return StreamingResponse(
+        io.StringIO(output),
+        media_type="text/csv",
+        headers={
+            "content_Disposition" : "attachment; filename= prediction.csv"
+        }
+    )
+
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail="predction failed"
         )
